@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Vocational MIS</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="portal_subtitle">Govt. School Vocational Education Portal</string>
+    <string name="udise_verification_title">UDISE &amp; Mobile Verification</string>
+    <string name="export_pdf">Export PDF Report</string>
+    <string name="export_excel">Export Excel (.xlsx)</string>
+    <string name="error_generic">Unable to complete operation. Please try again.</string>
+</resources>

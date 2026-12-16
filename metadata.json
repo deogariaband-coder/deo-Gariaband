@@ -1,0 +1,6 @@
+{
+  "name": "Vocational MIS",
+  "description": "Role-based Vocational Education MIS for government schools, trainers, principals, and district coordinators with UDISE scoping, RBAC, and PDF/Excel reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,912 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             ('email' in request.auth.token) &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email == 'deogariaband@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function userDocExists() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return userDocExists() && userDoc().active == true;
+    }
+
+    function isDistrictAdmin() {
+      return isBootstrappedAdmin() || (isActiveUser() && userDoc().role == 'DISTRICT_ADMIN');
+    }
+
+    function isPrincipal() {
+      return isActiveUser() && userDoc().role == 'PRINCIPAL';
+    }
+
+    function isPrincipalFor(udise) {
+      return isPrincipal() && userDoc().udiseCode == udise;
+    }
+
+    function isVT() {
+      return isActiveUser() && userDoc().role == 'VT';
+    }
+
+    function isVTFor(udise, tradeId) {
+      return isVT() && userDoc().udiseCode == udise && userDoc().tradeId == tradeId;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // --- VALIDATION HELPERS ---
+
+    function isValidUserProfile(data) {
+      return isStr(data.uid, 1, 128) &&
+             isStr(data.email, 3, 200) &&
+             isStr(data.displayName, 1, 120) &&
+             isStr(data.mobile, 10, 15) &&
+             data.role in ['DISTRICT_ADMIN', 'PRINCIPAL', 'VT'] &&
+             isStr(data.udiseCode, 0, 20) &&
+             isStr(data.tradeId, 0, 40) &&
+             isOptStr(data, 'schoolName', 160) &&
+             isOptStr(data, 'tradeName', 100) &&
+             isOptStr(data, 'bindingId', 128) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoleBinding(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.mobile, 10, 15) &&
+             data.role in ['PRINCIPAL', 'VT'] &&
+             isStr(data.tradeId, 0, 40) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeName, 0, 100) &&
+             isStr(data.assigneeName, 2, 120) &&
+             data.active is bool &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSchool(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.blockName, 2, 80) &&
+             isStr(data.districtName, 2, 80) &&
+             isStr(data.principalName, 2, 120) &&
+             isStr(data.principalMobile, 10, 15) &&
+             isStr(data.trade1Id, 1, 40) &&
+             isStr(data.trade1Name, 2, 100) &&
+             isStr(data.trade2Id, 1, 40) &&
+             isStr(data.trade2Name, 2, 100) &&
+             data.labStatus in ['READY', 'UNDER_SETUP', 'MAINTENANCE'] &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.totalSanctionedSeats is int && data.totalSanctionedSeats >= 0 && data.totalSanctionedSeats <= 5000 &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVT(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.tradeName, 2, 100) &&
+             isStr(data.name, 2, 120) &&
+             isStr(data.mobile, 10, 15) &&
+             isOptStr(data, 'email', 200) &&
+             isStr(data.vtpCompany, 2, 120) &&
+             isStr(data.qualification, 2, 120) &&
+             isStr(data.joiningDate, 4, 30) &&
+             data.monthlySalary is int && data.monthlySalary >= 0 && data.monthlySalary <= 500000 &&
+             data.payrollStatus in ['PAID', 'PROCESSING', 'PENDING'] &&
+             isOptStr(data, 'lastPaidMonth', 30) &&
+             data.inductionStatus in ['COMPLETED', 'IN_PROGRESS', 'PENDING'] &&
+             isOptStr(data, 'inductionCertUrl', 300) &&
+             data.performanceScore is int && data.performanceScore >= 0 && data.performanceScore <= 100 &&
+             data.status in ['ACTIVE', 'RELIEVED'] &&
+             isOptStr(data, 'relievingDate', 30) &&
+             isOptStr(data, 'relievingReason', 240) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVtAttendance(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.vtId, 1, 128) &&
+             isStr(data.vtName, 2, 120) &&
+             isStr(data.dateKey, 8, 20) &&
+             isStr(data.monthKey, 6, 12) &&
+             data.status in ['PRESENT', 'LEAVE', 'OFFICIAL_DUTY'] &&
+             isStr(data.checkInTime, 1, 40) &&
+             isOptStr(data, 'checkOutTime', 40) &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             isOptStr(data, 'selfieRef', 300) &&
+             data.verificationStatus in ['PENDING', 'APPROVED', 'FLAGGED'] &&
+             isOptStr(data, 'remarks', 300) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudent(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.tradeName, 2, 100) &&
+             isStr(data.rollNumber, 1, 40) &&
+             isStr(data.name, 2, 120) &&
+             isStr(data.fatherName, 2, 120) &&
+             data.gender in ['MALE', 'FEMALE', 'OTHER'] &&
+             data.category in ['GEN', 'OBC', 'SC', 'ST'] &&
+             data.studentClass in ['9', '10', '11', '12'] &&
+             isStr(data.academicYear, 4, 20) &&
+             isOptStr(data, 'mobile', 15) &&
+             data.status in ['ENROLLED', 'DROPPED_OUT', 'PASSED'] &&
+             data.daysPresent is int && data.daysPresent >= 0 && data.daysPresent <= 366 &&
+             data.totalWorkingDays is int && data.totalWorkingDays >= 0 && data.totalWorkingDays <= 366 &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudentAttendanceLog(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.tradeId, 1, 40) &&
+             data.studentClass in ['9', '10', '11', '12'] &&
+             isStr(data.dateKey, 8, 20) &&
+             data.presentCount is int && data.presentCount >= 0 && data.presentCount <= 200 &&
+             data.totalCount is int && data.totalCount >= 0 && data.totalCount <= 200 &&
+             data.presentStudentIds is list && data.presentStudentIds.size() <= 200 &&
+             (data.presentStudentIds.size() == 0 || data.presentStudentIds[0] is string) &&
+             isStr(data.markedByUid, 1, 128) &&
+             isStr(data.markedByName, 2, 120) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAssessment(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.studentId, 1, 128) &&
+             isStr(data.studentName, 2, 120) &&
+             data.studentClass in ['9', '10', '11', '12'] &&
+             isStr(data.sscName, 2, 100) &&
+             isStr(data.academicYear, 4, 20) &&
+             data.theoryMarks is int && data.theoryMarks >= 0 && data.theoryMarks <= 100 &&
+             data.practicalMarks is int && data.practicalMarks >= 0 && data.practicalMarks <= 100 &&
+             data.totalMarks is int && data.totalMarks >= 0 && data.totalMarks <= 200 &&
+             isStr(data.grade, 1, 10) &&
+             data.resultStatus in ['PASS', 'COMPARTMENT', 'FAIL', 'PENDING'] &&
+             isOptStr(data, 'certificateNo', 80) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlacement(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.studentId, 1, 128) &&
+             isStr(data.studentName, 2, 120) &&
+             data.outcomeType in ['WAGE_EMPLOYED', 'SELF_EMPLOYED', 'HIGHER_ED', 'APPRENTICE'] &&
+             isStr(data.employerOrInstitute, 2, 160) &&
+             data.monthlySalary is int && data.monthlySalary >= 0 && data.monthlySalary <= 500000 &&
+             isOptStr(data, 'offerLetterRef', 300) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActivity(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeId, 1, 40) &&
+             data.activityType in ['INDUSTRY_VISIT', 'GUEST_LECTURE'] &&
+             isStr(data.title, 2, 160) &&
+             isStr(data.organizationOrSpeaker, 2, 160) &&
+             isStr(data.activityDate, 4, 30) &&
+             data.studentCount is int && data.studentCount >= 1 && data.studentCount <= 500 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             isOptStr(data, 'photoRef', 300) &&
+             isOptStr(data, 'reportRef', 300) &&
+             data.approvalStatus in ['PENDING', 'PRINCIPAL_APPROVED', 'VERIFIED', 'REJECTED'] &&
+             isOptStr(data, 'remarks', 300) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEquipment(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.tradeName, 2, 100) &&
+             isStr(data.assetCode, 2, 60) &&
+             isStr(data.itemName, 2, 160) &&
+             isStr(data.category, 2, 80) &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 5000 &&
+             data.workingCount is int && data.workingCount >= 0 && data.workingCount <= data.quantity &&
+             data.unitCost is int && data.unitCost >= 0 && data.unitCost <= 10000000 &&
+             data.condition in ['GOOD', 'NEEDS_REPAIR', 'CONDEMNED'] &&
+             isStr(data.purchaseYear, 4, 15) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMaintenanceLog(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.equipmentId, 1, 128) &&
+             isStr(data.itemName, 2, 160) &&
+             isStr(data.issueDescription, 2, 400) &&
+             isStr(data.actionTaken, 0, 400) &&
+             data.costIncurred is int && data.costIncurred >= 0 && data.costIncurred <= 5000000 &&
+             isStr(data.logDate, 4, 30) &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGrant(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.financialYear, 4, 20) &&
+             data.head in ['RAW_MATERIAL', 'LAB_EQUIPMENT', 'INDUSTRY_VISITS', 'HONORARIUM', 'MAINTENANCE'] &&
+             data.sanctionedAmount is int && data.sanctionedAmount >= 0 && data.sanctionedAmount <= 50000000 &&
+             data.spentAmount is int && data.spentAmount >= 0 && data.spentAmount <= 50000000 &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpense(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.grantId, 1, 128) &&
+             data.head in ['RAW_MATERIAL', 'LAB_EQUIPMENT', 'INDUSTRY_VISITS', 'HONORARIUM', 'MAINTENANCE'] &&
+             isStr(data.invoiceNumber, 2, 80) &&
+             isStr(data.vendorName, 2, 160) &&
+             data.amount is int && data.amount >= 1 && data.amount <= 50000000 &&
+             isStr(data.billDate, 4, 30) &&
+             isOptStr(data, 'attachmentRef', 300) &&
+             isStr(data.description, 2, 400) &&
+             data.approvalStatus in ['PENDING', 'PRINCIPAL_APPROVED', 'VERIFIED', 'REJECTED'] &&
+             isOptStr(data, 'remarks', 300) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCircular(data) {
+      return isStr(data.title, 3, 180) &&
+             isStr(data.description, 3, 2000) &&
+             isStr(data.targetUdise, 3, 20) &&
+             isStr(data.targetTrade, 2, 40) &&
+             isStr(data.deadline, 4, 30) &&
+             isStr(data.responsePrompt, 2, 300) &&
+             data.status in ['ACTIVE', 'CLOSED'] &&
+             isStr(data.publishedBy, 1, 128) &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCircularResponse(data) {
+      return isStr(data.circularId, 1, 128) &&
+             isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.respondentUid, 1, 128) &&
+             data.respondentRole in ['PRINCIPAL', 'VT', 'DISTRICT_ADMIN'] &&
+             isStr(data.responseText, 2, 1500) &&
+             isOptStr(data, 'attachmentRef', 300) &&
+             data.status in ['SUBMITTED', 'VERIFIED', 'REVISION_NEEDED'] &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTicket(data) {
+      return isStr(data.udiseCode, 6, 20) &&
+             isStr(data.schoolName, 2, 160) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.raisedByUid, 1, 128) &&
+             isStr(data.raisedByName, 2, 120) &&
+             data.raisedByRole in ['PRINCIPAL', 'VT', 'DISTRICT_ADMIN'] &&
+             data.category in ['SALARY_DELAY', 'LAB_ISSUE', 'GRANT_QUERY', 'PORTAL_SUPPORT', 'OTHER'] &&
+             isStr(data.subject, 3, 180) &&
+             isStr(data.description, 3, 2000) &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] &&
+             isOptStr(data, 'latestReply', 500) &&
+             data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 5000 &&
+             isStr(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTicketMessage(data) {
+      return isStr(data.ticketId, 1, 128) &&
+             isStr(data.udiseCode, 6, 20) &&
+             isStr(data.tradeId, 1, 40) &&
+             isStr(data.senderUid, 1, 128) &&
+             isStr(data.senderName, 2, 120) &&
+             data.senderRole in ['DISTRICT_ADMIN', 'PRINCIPAL', 'VT'] &&
+             isStr(data.message, 1, 1500) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAuditLog(data) {
+      return isStr(data.actorUid, 1, 128) &&
+             data.actorRole in ['DISTRICT_ADMIN', 'PRINCIPAL', 'VT'] &&
+             isStr(data.udiseCode, 0, 20) &&
+             isStr(data.tradeId, 0, 40) &&
+             isStr(data.endpoint, 2, 160) &&
+             isStr(data.action, 2, 60) &&
+             isStr(data.targetCollection, 2, 60) &&
+             isStr(data.targetId, 1, 128) &&
+             isStr(data.summary, 2, 300) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTIONS ---
+
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isDistrictAdmin());
+      allow list: if isSignedIn() && (isDistrictAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(uid) &&
+                       request.auth.uid == uid &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'mobile', 'role', 'udiseCode', 'tradeId', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'mobile', 'role', 'udiseCode', 'tradeId', 'schoolName', 'tradeName', 'bindingId', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       (
+                         (incoming().role == 'DISTRICT_ADMIN' && incoming().udiseCode == '' && incoming().tradeId == '' && isBootstrappedAdmin()) ||
+                         (
+                           incoming().role in ['PRINCIPAL', 'VT'] &&
+                           ('bindingId' in incoming()) &&
+                           isValidId(incoming().bindingId) &&
+                           exists(/databases/$(database)/documents/role_bindings/$(incoming().bindingId)) &&
+                           get(/databases/$(database)/documents/role_bindings/$(incoming().bindingId)).data.active == true &&
+                           get(/databases/$(database)/documents/role_bindings/$(incoming().bindingId)).data.role == incoming().role &&
+                           get(/databases/$(database)/documents/role_bindings/$(incoming().bindingId)).data.udiseCode == incoming().udiseCode &&
+                           get(/databases/$(database)/documents/role_bindings/$(incoming().bindingId)).data.tradeId == incoming().tradeId &&
+                           get(/databases/$(database)/documents/role_bindings/$(incoming().bindingId)).data.mobile == incoming().mobile
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(uid) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           request.auth.uid == uid &&
+                           incoming().role == existing().role &&
+                           incoming().udiseCode == existing().udiseCode &&
+                           incoming().tradeId == existing().tradeId &&
+                           incoming().active == existing().active &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'mobile', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(uid);
+    }
+
+    match /role_bindings/{bindingId} {
+      // Exact lookup by known UDISE+Mobile bindingId allowed for onboarding verification; listing restricted to Admin
+      allow get: if isSignedIn() && isValidId(bindingId);
+      allow list: if isDistrictAdmin();
+
+      allow create: if isDistrictAdmin() &&
+                       isValidId(bindingId) &&
+                       incoming().keys().hasAll(['udiseCode', 'mobile', 'role', 'tradeId', 'schoolName', 'tradeName', 'assigneeName', 'active', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'mobile', 'role', 'tradeId', 'schoolName', 'tradeName', 'assigneeName', 'active', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidRoleBinding(incoming());
+
+      allow update: if isDistrictAdmin() &&
+                       isValidId(bindingId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidRoleBinding(incoming());
+
+      allow delete: if isDistrictAdmin() && isValidId(bindingId);
+    }
+
+    match /schools/{udiseCode} {
+      allow get: if isValidId(udiseCode) && (isDistrictAdmin() || (isActiveUser() && resource.data.udiseCode == userDoc().udiseCode));
+      allow list: if isDistrictAdmin() || (isActiveUser() && resource.data.udiseCode == userDoc().udiseCode);
+
+      allow create: if isDistrictAdmin() &&
+                       isValidId(udiseCode) &&
+                       incoming().udiseCode == udiseCode &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'blockName', 'districtName', 'principalName', 'principalMobile', 'trade1Id', 'trade1Name', 'trade2Id', 'trade2Name', 'labStatus', 'latitude', 'longitude', 'totalSanctionedSeats', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'blockName', 'districtName', 'principalName', 'principalMobile', 'trade1Id', 'trade1Name', 'trade2Id', 'trade2Name', 'labStatus', 'latitude', 'longitude', 'totalSanctionedSeats', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidSchool(incoming());
+
+      allow update: if isValidId(udiseCode) &&
+                       isValidSchool(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           isPrincipalFor(udiseCode) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['labStatus', 'latitude', 'longitude', 'updatedBy', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(udiseCode);
+    }
+
+    match /vts/{vtId} {
+      allow get: if isValidId(vtId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isDistrictAdmin() &&
+                       isValidId(vtId) &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'tradeId', 'tradeName', 'name', 'mobile', 'vtpCompany', 'qualification', 'joiningDate', 'monthlySalary', 'payrollStatus', 'inductionStatus', 'performanceScore', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'tradeId', 'tradeName', 'name', 'mobile', 'email', 'vtpCompany', 'qualification', 'joiningDate', 'monthlySalary', 'payrollStatus', 'lastPaidMonth', 'inductionStatus', 'inductionCertUrl', 'performanceScore', 'status', 'relievingDate', 'relievingReason', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidVT(incoming());
+
+      allow update: if isValidId(vtId) &&
+                       isValidVT(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           isVTFor(existing().udiseCode, existing().tradeId) &&
+                           existing().status == 'ACTIVE' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['qualification', 'inductionStatus', 'inductionCertUrl', 'email', 'updatedBy', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(vtId);
+    }
+
+    match /vt_attendance/{recordId} {
+      allow get: if isValidId(recordId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(recordId) &&
+                       incoming().keys().hasAll(['udiseCode', 'tradeId', 'vtId', 'vtName', 'dateKey', 'monthKey', 'status', 'checkInTime', 'latitude', 'longitude', 'verificationStatus', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'tradeId', 'vtId', 'vtName', 'dateKey', 'monthKey', 'status', 'checkInTime', 'checkOutTime', 'latitude', 'longitude', 'selfieRef', 'verificationStatus', 'remarks', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidVtAttendance(incoming()) &&
+                       (
+                         isDistrictAdmin() ||
+                         (isVTFor(incoming().udiseCode, incoming().tradeId) && incoming().verificationStatus == 'PENDING')
+                       );
+
+      allow update: if isValidId(recordId) &&
+                       isValidVtAttendance(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().vtId == existing().vtId &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           isPrincipalFor(existing().udiseCode) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'remarks', 'updatedBy', 'updatedAt'])
+                         ) ||
+                         (
+                           isVTFor(existing().udiseCode, existing().tradeId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'updatedBy', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(recordId);
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(studentId) &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'tradeId', 'tradeName', 'rollNumber', 'name', 'fatherName', 'gender', 'category', 'studentClass', 'academicYear', 'status', 'daysPresent', 'totalWorkingDays', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'tradeId', 'tradeName', 'rollNumber', 'name', 'fatherName', 'gender', 'category', 'studentClass', 'academicYear', 'mobile', 'status', 'daysPresent', 'totalWorkingDays', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidStudent(incoming()) &&
+                       (isDistrictAdmin() || isVTFor(incoming().udiseCode, incoming().tradeId));
+
+      allow update: if isValidId(studentId) &&
+                       isValidStudent(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isDistrictAdmin() || isVTFor(existing().udiseCode, existing().tradeId));
+
+      allow delete: if isDistrictAdmin() && isValidId(studentId);
+    }
+
+    match /student_attendance/{recordId} {
+      allow get: if isValidId(recordId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(recordId) &&
+                       incoming().keys().hasAll(['udiseCode', 'tradeId', 'studentClass', 'dateKey', 'presentCount', 'totalCount', 'presentStudentIds', 'markedByUid', 'markedByName', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'tradeId', 'studentClass', 'dateKey', 'presentCount', 'totalCount', 'presentStudentIds', 'markedByUid', 'markedByName', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidStudentAttendanceLog(incoming()) &&
+                       (isDistrictAdmin() || isVTFor(incoming().udiseCode, incoming().tradeId));
+
+      allow update: if isValidId(recordId) &&
+                       isValidStudentAttendanceLog(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isDistrictAdmin() || isVTFor(existing().udiseCode, existing().tradeId));
+
+      allow delete: if isDistrictAdmin() && isValidId(recordId);
+    }
+
+    match /assessments/{assessmentId} {
+      allow get: if isValidId(assessmentId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(assessmentId) &&
+                       incoming().keys().hasAll(['udiseCode', 'tradeId', 'studentId', 'studentName', 'studentClass', 'sscName', 'academicYear', 'theoryMarks', 'practicalMarks', 'totalMarks', 'grade', 'resultStatus', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'tradeId', 'studentId', 'studentName', 'studentClass', 'sscName', 'academicYear', 'theoryMarks', 'practicalMarks', 'totalMarks', 'grade', 'resultStatus', 'certificateNo', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidAssessment(incoming()) &&
+                       (isDistrictAdmin() || isVTFor(incoming().udiseCode, incoming().tradeId));
+
+      allow update: if isValidId(assessmentId) &&
+                       isValidAssessment(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isDistrictAdmin() || isVTFor(existing().udiseCode, existing().tradeId));
+
+      allow delete: if isDistrictAdmin() && isValidId(assessmentId);
+    }
+
+    match /placements/{placementId} {
+      allow get: if isValidId(placementId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(placementId) &&
+                       incoming().keys().hasAll(['udiseCode', 'tradeId', 'studentId', 'studentName', 'outcomeType', 'employerOrInstitute', 'monthlySalary', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'tradeId', 'studentId', 'studentName', 'outcomeType', 'employerOrInstitute', 'monthlySalary', 'offerLetterRef', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidPlacement(incoming()) &&
+                       (isDistrictAdmin() || isVTFor(incoming().udiseCode, incoming().tradeId));
+
+      allow update: if isValidId(placementId) &&
+                       isValidPlacement(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isDistrictAdmin() || isVTFor(existing().udiseCode, existing().tradeId));
+
+      allow delete: if isDistrictAdmin() && isValidId(placementId);
+    }
+
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(activityId) &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'tradeId', 'activityType', 'title', 'organizationOrSpeaker', 'activityDate', 'studentCount', 'latitude', 'longitude', 'approvalStatus', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'tradeId', 'activityType', 'title', 'organizationOrSpeaker', 'activityDate', 'studentCount', 'latitude', 'longitude', 'photoRef', 'reportRef', 'approvalStatus', 'remarks', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidActivity(incoming()) &&
+                       (
+                         isDistrictAdmin() ||
+                         (isVTFor(incoming().udiseCode, incoming().tradeId) && incoming().approvalStatus == 'PENDING')
+                       );
+
+      allow update: if isValidId(activityId) &&
+                       isValidActivity(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           isPrincipalFor(existing().udiseCode) &&
+                           incoming().approvalStatus in ['PRINCIPAL_APPROVED', 'REJECTED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'remarks', 'updatedBy', 'updatedAt'])
+                         ) ||
+                         (
+                           isVTFor(existing().udiseCode, existing().tradeId) &&
+                           existing().approvalStatus == 'PENDING' &&
+                           incoming().approvalStatus == 'PENDING'
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(activityId);
+    }
+
+    match /equipment/{equipmentId} {
+      allow get: if isValidId(equipmentId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(equipmentId) &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'tradeId', 'tradeName', 'assetCode', 'itemName', 'category', 'quantity', 'workingCount', 'unitCost', 'condition', 'purchaseYear', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'tradeId', 'tradeName', 'assetCode', 'itemName', 'category', 'quantity', 'workingCount', 'unitCost', 'condition', 'purchaseYear', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidEquipment(incoming()) &&
+                       (isDistrictAdmin() || isPrincipalFor(incoming().udiseCode) || isVTFor(incoming().udiseCode, incoming().tradeId));
+
+      allow update: if isValidId(equipmentId) &&
+                       isValidEquipment(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isDistrictAdmin() || isPrincipalFor(existing().udiseCode) || isVTFor(existing().udiseCode, existing().tradeId));
+
+      allow delete: if isDistrictAdmin() && isValidId(equipmentId);
+    }
+
+    match /maintenance_logs/{logId} {
+      allow get: if isValidId(logId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(logId) &&
+                       incoming().keys().hasAll(['udiseCode', 'tradeId', 'equipmentId', 'itemName', 'issueDescription', 'actionTaken', 'costIncurred', 'logDate', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'tradeId', 'equipmentId', 'itemName', 'issueDescription', 'actionTaken', 'costIncurred', 'logDate', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidMaintenanceLog(incoming()) &&
+                       (isDistrictAdmin() || isPrincipalFor(incoming().udiseCode) || isVTFor(incoming().udiseCode, incoming().tradeId));
+
+      allow update: if isValidId(logId) &&
+                       isValidMaintenanceLog(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (isDistrictAdmin() || isPrincipalFor(existing().udiseCode) || isVTFor(existing().udiseCode, existing().tradeId));
+
+      allow delete: if isDistrictAdmin() && isValidId(logId);
+    }
+
+    match /grants/{grantId} {
+      allow get: if isValidId(grantId) && (isDistrictAdmin() || (isActiveUser() && resource.data.udiseCode == userDoc().udiseCode));
+      allow list: if isDistrictAdmin() || (isActiveUser() && resource.data.udiseCode == userDoc().udiseCode);
+
+      allow create: if isDistrictAdmin() &&
+                       isValidId(grantId) &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'financialYear', 'head', 'sanctionedAmount', 'spentAmount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'financialYear', 'head', 'sanctionedAmount', 'spentAmount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidGrant(incoming());
+
+      allow update: if isDistrictAdmin() &&
+                       isValidId(grantId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidGrant(incoming());
+
+      allow delete: if isDistrictAdmin() && isValidId(grantId);
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(expenseId) &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'tradeId', 'grantId', 'head', 'invoiceNumber', 'vendorName', 'amount', 'billDate', 'description', 'approvalStatus', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'tradeId', 'grantId', 'head', 'invoiceNumber', 'vendorName', 'amount', 'billDate', 'attachmentRef', 'description', 'approvalStatus', 'remarks', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidExpense(incoming()) &&
+                       (
+                         isDistrictAdmin() ||
+                         (isPrincipalFor(incoming().udiseCode) && incoming().approvalStatus == 'PRINCIPAL_APPROVED') ||
+                         (isVTFor(incoming().udiseCode, incoming().tradeId) && incoming().approvalStatus == 'PENDING')
+                       );
+
+      allow update: if isValidId(expenseId) &&
+                       isValidExpense(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           isPrincipalFor(existing().udiseCode) &&
+                           existing().approvalStatus == 'PENDING' &&
+                           incoming().approvalStatus in ['PRINCIPAL_APPROVED', 'REJECTED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'remarks', 'updatedBy', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(expenseId);
+    }
+
+    match /circulars/{circularId} {
+      allow get: if isValidId(circularId) && (
+        isDistrictAdmin() ||
+        (
+          isActiveUser() &&
+          (resource.data.targetUdise == 'ALL' || resource.data.targetUdise == userDoc().udiseCode) &&
+          (resource.data.targetTrade == 'ALL' || userDoc().role == 'PRINCIPAL' || resource.data.targetTrade == userDoc().tradeId)
+        )
+      );
+      allow list: if isDistrictAdmin() || (
+        isActiveUser() &&
+        resource.data.targetUdise in ['ALL', userDoc().udiseCode]
+      );
+
+      allow create: if isDistrictAdmin() &&
+                       isValidId(circularId) &&
+                       incoming().keys().hasAll(['title', 'description', 'targetUdise', 'targetTrade', 'deadline', 'responsePrompt', 'status', 'publishedBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'description', 'targetUdise', 'targetTrade', 'deadline', 'responsePrompt', 'status', 'publishedBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidCircular(incoming());
+
+      allow update: if isDistrictAdmin() &&
+                       isValidId(circularId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidCircular(incoming());
+
+      allow delete: if isDistrictAdmin() && isValidId(circularId);
+    }
+
+    match /circular_responses/{responseId} {
+      allow get: if isValidId(responseId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(responseId) &&
+                       incoming().keys().hasAll(['circularId', 'udiseCode', 'schoolName', 'tradeId', 'respondentUid', 'respondentRole', 'responseText', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['circularId', 'udiseCode', 'schoolName', 'tradeId', 'respondentUid', 'respondentRole', 'responseText', 'attachmentRef', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidCircularResponse(incoming()) &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           incoming().respondentUid == request.auth.uid &&
+                           incoming().status == 'SUBMITTED' &&
+                           (isPrincipalFor(incoming().udiseCode) || isVTFor(incoming().udiseCode, incoming().tradeId))
+                         )
+                       );
+
+      allow update: if isValidId(responseId) &&
+                       isValidCircularResponse(incoming()) &&
+                       incoming().circularId == existing().circularId &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           isPrincipalFor(existing().udiseCode) &&
+                           existing().status != 'VERIFIED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['responseText', 'attachmentRef', 'updatedBy', 'updatedAt'])
+                         ) ||
+                         (
+                           isVTFor(existing().udiseCode, existing().tradeId) &&
+                           existing().status != 'VERIFIED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['responseText', 'attachmentRef', 'updatedBy', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(responseId);
+    }
+
+    match /tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode) || isVTFor(resource.data.udiseCode, resource.data.tradeId);
+
+      allow create: if isValidId(ticketId) &&
+                       incoming().keys().hasAll(['udiseCode', 'schoolName', 'tradeId', 'raisedByUid', 'raisedByName', 'raisedByRole', 'category', 'subject', 'description', 'status', 'messageCount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['udiseCode', 'schoolName', 'tradeId', 'raisedByUid', 'raisedByName', 'raisedByRole', 'category', 'subject', 'description', 'status', 'latestReply', 'messageCount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidTicket(incoming()) &&
+                       incoming().status == 'OPEN' &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           incoming().raisedByUid == request.auth.uid &&
+                           (isPrincipalFor(incoming().udiseCode) || isVTFor(incoming().udiseCode, incoming().tradeId))
+                         )
+                       );
+
+      allow update: if isValidId(ticketId) &&
+                       isValidTicket(incoming()) &&
+                       incoming().udiseCode == existing().udiseCode &&
+                       incoming().tradeId == existing().tradeId &&
+                       incoming().raisedByUid == existing().raisedByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isDistrictAdmin() ||
+                         (
+                           isPrincipalFor(existing().udiseCode) &&
+                           existing().status != 'CLOSED' &&
+                           incoming().status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'latestReply', 'messageCount', 'updatedBy', 'updatedAt'])
+                         ) ||
+                         (
+                           isVTFor(existing().udiseCode, existing().tradeId) &&
+                           existing().status != 'CLOSED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['latestReply', 'messageCount', 'updatedBy', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isDistrictAdmin() && isValidId(ticketId);
+
+      match /messages/{messageId} {
+        allow get: if isValidId(ticketId) && isValidId(messageId) && (
+          isDistrictAdmin() ||
+          isPrincipalFor(resource.data.udiseCode) ||
+          isVTFor(resource.data.udiseCode, resource.data.tradeId)
+        );
+        allow list: if isValidId(ticketId) && (
+          isDistrictAdmin() ||
+          isPrincipalFor(resource.data.udiseCode) ||
+          isVTFor(resource.data.udiseCode, resource.data.tradeId)
+        );
+
+        allow create: if isValidId(ticketId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['ticketId', 'udiseCode', 'tradeId', 'senderUid', 'senderName', 'senderRole', 'message', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ticketId', 'udiseCode', 'tradeId', 'senderUid', 'senderName', 'senderRole', 'message', 'createdAt']) &&
+                         isValidTicketMessage(incoming()) &&
+                         incoming().ticketId == ticketId &&
+                         incoming().senderUid == request.auth.uid &&
+                         (
+                           isDistrictAdmin() ||
+                           isPrincipalFor(incoming().udiseCode) ||
+                           isVTFor(incoming().udiseCode, incoming().tradeId)
+                         );
+
+        allow update, delete: if false;
+      }
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && (isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode));
+      allow list: if isDistrictAdmin() || isPrincipalFor(resource.data.udiseCode);
+
+      allow create: if isActiveUser() &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['actorUid', 'actorRole', 'udiseCode', 'tradeId', 'endpoint', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorRole', 'udiseCode', 'tradeId', 'endpoint', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+  }
+}
